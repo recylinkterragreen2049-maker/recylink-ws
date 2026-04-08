@@ -3,7 +3,6 @@ const WebSocket = require('ws');
 const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
 let clients = [];
-let lastCommand = {}; // per bin
 
 wss.on('connection', function connection(ws) {
 
@@ -23,58 +22,69 @@ wss.on('connection', function connection(ws) {
       // ============================
       if(data.type === "esp_register"){
         ws.bin = data.bin;
+        ws.role = "esp";
         console.log("🤖 ESP Registered:", data.bin);
       }
 
       // ============================
-      // FRONTEND TRIGGER
+      // FRONTEND REGISTER (optional)
       // ============================
-      if(data.type === "start_scan"){
-
-        lastCommand[data.bin] = {
-          type: "capture",
-          ts: Date.now()
-        };
-
-        console.log("🔥 START SCAN:", data.bin);
+      if(data.type === "frontend_register"){
+        ws.bin = data.bin;
+        ws.role = "frontend";
+        console.log("🖥️ Frontend Registered:", data.bin);
       }
 
       // ============================
-      // ESP POLL
+      // START SCAN → PUSH TO ESP
       // ============================
-      if(data.type === "poll"){
+      if(data.type === "start_scan"){
 
-        const cmd = lastCommand[data.bin];
+        console.log("🔥 START SCAN:", data.bin);
 
-        if(cmd){
-          ws.send(JSON.stringify(cmd));
-          delete lastCommand[data.bin];
-        } else {
-          ws.send(JSON.stringify({ type:"none" }));
+        let sent = false;
+
+        clients.forEach(c=>{
+          if(
+            c.readyState === WebSocket.OPEN &&
+            c.role === "esp" &&
+            c.bin === data.bin
+          ){
+            c.send(JSON.stringify({ type:"capture" }));
+            sent = true;
+          }
+        });
+
+        if(!sent){
+          console.log("⚠️ No ESP online for:", data.bin);
         }
       }
 
       // ============================
-      // ESP RESULT → BROADCAST
+      // ESP RESULT → SEND TO FRONTEND
       // ============================
       if(data.type === "result"){
 
         console.log("📸 RESULT FROM ESP:", data.bin);
 
         clients.forEach(c=>{
-          if(c.readyState === WebSocket.OPEN){
+          if(
+            c.readyState === WebSocket.OPEN &&
+            c.role === "frontend" &&
+            c.bin === data.bin
+          ){
             c.send(JSON.stringify({
               type: "result",
               bin: data.bin,
               image: data.image,
-              result: data.result
+              result: data.result || "captured"
             }));
           }
         });
       }
 
     } catch(e){
-      console.log("❌ JSON ERROR");
+      console.log("❌ JSON ERROR", e);
     }
 
   });
