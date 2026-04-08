@@ -4,6 +4,8 @@ const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
 let clients = [];
 
+let pendingCommands = {};
+
 wss.on('connection', function connection(ws) {
 
   console.log('🟢 New client connected');
