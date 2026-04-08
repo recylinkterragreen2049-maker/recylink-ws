@@ -1,101 +1,123 @@
-const WebSocket = require('ws');
+const WebSocket = require("ws");
 
 const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
 let clients = [];
+let pendingCommands = {}; // 🔥 store pending triggers
 
-let pendingCommands = {};
+console.log("🚀 WebSocket server running...");
 
-wss.on('connection', function connection(ws) {
+// =====================
+// CONNECTION
+// =====================
+wss.on("connection", (ws) => {
 
-  console.log('🟢 New client connected');
+  console.log("🟢 New client connected");
 
-  clients.push(ws);
+  ws.on("message", (msg) => {
 
-  ws.on('message', function incoming(message) {
+    let data;
 
-    try {
-      const data = JSON.parse(message);
+    try{
+      data = JSON.parse(msg);
+    }catch(e){
+      console.log("❌ Invalid JSON");
+      return;
+    }
 
-      console.log("📩 Received:", data);
+    console.log("📩 Received:", data);
 
-      // ============================
-      // ESP REGISTER
-      // ============================
-      if(data.type === "esp_register"){
-        ws.bin = data.bin;
-        ws.role = "esp";
-        console.log("🤖 ESP Registered:", data.bin);
+    // =====================
+    // FRONTEND REGISTER
+    // =====================
+    if(data.type === "frontend_register"){
+
+      ws.role = "frontend";
+      ws.bin = data.bin;
+
+      clients.push(ws);
+
+      console.log("💻 Frontend Registered:", data.bin);
+    }
+
+    // =====================
+    // ESP REGISTER
+    // =====================
+    if(data.type === "esp_register"){
+
+      ws.role = "esp";
+      ws.bin = data.bin;
+
+      clients.push(ws);
+
+      console.log("🤖 ESP Registered:", data.bin);
+
+      // 🔥 SEND PENDING COMMAND IF EXIST
+      if(pendingCommands[data.bin]){
+        console.log("⚡ Sending pending command to ESP:", data.bin);
+
+        ws.send(JSON.stringify({
+          type:"capture"
+        }));
+
+        delete pendingCommands[data.bin];
       }
+    }
 
-      // ============================
-      // FRONTEND REGISTER (optional)
-      // ============================
-      if(data.type === "frontend_register"){
-        ws.bin = data.bin;
-        ws.role = "frontend";
-        console.log("🖥️ Frontend Registered:", data.bin);
-      }
+    // =====================
+    // START SCAN (FROM UI)
+    // =====================
+    if(data.type === "start_scan"){
 
-      // ============================
-      // START SCAN → PUSH TO ESP
-      // ============================
-      if(data.type === "start_scan"){
+      console.log("🔥 START SCAN:", data.bin);
 
-        console.log("🔥 START SCAN:", data.bin);
+      let sent = false;
 
-        let sent = false;
-
-        clients.forEach(c=>{
-          if(
-            c.readyState === WebSocket.OPEN &&
-            c.role === "esp" &&
-            c.bin === data.bin
-          ){
-            c.send(JSON.stringify({ type:"capture" }));
-            sent = true;
-          }
-        });
-
-        if(!sent){
-          console.log("⚠️ No ESP online for:", data.bin);
+      clients.forEach(c=>{
+        if(c.role === "esp" && c.bin === data.bin){
+          c.send(JSON.stringify({ type:"capture" }));
+          sent = true;
+          console.log("✅ SENT to ESP");
         }
+      });
+
+      // ❗ if ESP offline → store it
+      if(!sent){
+        console.log("⚠️ ESP offline, storing command");
+        pendingCommands[data.bin] = "capture";
       }
+    }
 
-      // ============================
-      // ESP RESULT → SEND TO FRONTEND
-      // ============================
-      if(data.type === "result"){
+    // =====================
+    // RESULT FROM ESP
+    // =====================
+    if(data.type === "result"){
 
-        console.log("📸 RESULT FROM ESP:", data.bin);
+      console.log("📸 RESULT RECEIVED:", data.bin);
 
-        clients.forEach(c=>{
-          if(
-            c.readyState === WebSocket.OPEN &&
-            c.role === "frontend" &&
-            c.bin === data.bin
-          ){
-            c.send(JSON.stringify({
-              type: "result",
-              bin: data.bin,
-              image: data.image,
-              result: data.result || "captured"
-            }));
-          }
-        });
-      }
-
-    } catch(e){
-      console.log("❌ JSON ERROR", e);
+      // send to frontend
+      clients.forEach(c=>{
+        if(c.role === "frontend" && c.bin === data.bin){
+          c.send(JSON.stringify({
+            type:"result",
+            bin: data.bin,
+            image: data.image,
+            result: data.result
+          }));
+        }
+      });
     }
 
   });
 
-  ws.on('close', ()=>{
-    clients = clients.filter(c => c !== ws);
+  // =====================
+  // DISCONNECT
+  // =====================
+  ws.on("close", () => {
+
     console.log("🔴 Client disconnected");
+
+    clients = clients.filter(c => c !== ws);
   });
 
 });
-
-console.log("🚀 WebSocket server running...");
