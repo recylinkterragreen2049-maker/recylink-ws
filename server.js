@@ -1,36 +1,89 @@
-const express = require('express');
 const WebSocket = require('ws');
 
-const app = express();
-app.use(express.json());
-
-const server = app.listen(process.env.PORT || 3001, () => {
-  console.log("Server running");
-});
-
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
 let clients = [];
+let lastCommand = {}; // per bin
 
-wss.on('connection', (ws) => {
-  console.log("Client connected");
+wss.on('connection', function connection(ws) {
+
+  console.log('🟢 New client connected');
+
   clients.push(ws);
 
-  ws.on('close', () => {
-    clients = clients.filter(c => c !== ws);
-  });
-});
+  ws.on('message', function incoming(message) {
 
-// 🔥 THIS IS KEY (PHP will call this)
-app.post('/broadcast', (req, res) => {
+    try {
+      const data = JSON.parse(message);
 
-  const data = JSON.stringify(req.body);
+      console.log("📩 Received:", data);
 
-  clients.forEach(ws => {
-    if(ws.readyState === WebSocket.OPEN){
-      ws.send(data);
+      // ============================
+      // ESP REGISTER
+      // ============================
+      if(data.type === "esp_register"){
+        ws.bin = data.bin;
+        console.log("🤖 ESP Registered:", data.bin);
+      }
+
+      // ============================
+      // FRONTEND TRIGGER
+      // ============================
+      if(data.type === "start_scan"){
+
+        lastCommand[data.bin] = {
+          type: "capture",
+          ts: Date.now()
+        };
+
+        console.log("🔥 START SCAN:", data.bin);
+      }
+
+      // ============================
+      // ESP POLL
+      // ============================
+      if(data.type === "poll"){
+
+        const cmd = lastCommand[data.bin];
+
+        if(cmd){
+          ws.send(JSON.stringify(cmd));
+          delete lastCommand[data.bin];
+        } else {
+          ws.send(JSON.stringify({ type:"none" }));
+        }
+      }
+
+      // ============================
+      // ESP RESULT → BROADCAST
+      // ============================
+      if(data.type === "result"){
+
+        console.log("📸 RESULT FROM ESP:", data.bin);
+
+        clients.forEach(c=>{
+          if(c.readyState === WebSocket.OPEN){
+            c.send(JSON.stringify({
+              type: "result",
+              bin: data.bin,
+              image: data.image,
+              result: data.result
+            }));
+          }
+        });
+      }
+
+    } catch(e){
+      console.log("❌ JSON ERROR");
     }
+
   });
 
-  res.json({ ok: true });
+  ws.on('close', ()=>{
+    clients = clients.filter(c => c !== ws);
+    console.log("🔴 Client disconnected");
+  });
+
 });
+
+console.log("🚀 WebSocket server running...");
